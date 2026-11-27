@@ -1,4 +1,5 @@
-﻿using Unity.Burst;
+﻿using System.Collections.Generic;
+using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
@@ -23,6 +24,18 @@ namespace KNN.Jobs
         public float3 Max;
     }
 
+    // Orders point indices nearest first from Origin
+    public struct ByDistance : IComparer<int>
+    {
+        public NativeArray<float3> Points;
+        public float3 Origin;
+
+        public int Compare(int a, int b)
+        {
+            return math.distancesq(Points[a], Origin).CompareTo(math.distancesq(Points[b], Origin));
+        }
+    }
+
     // Top-level and non-generic so Burst can compile them ahead of time in player builds
     [BurstCompile]
     public struct KnnBatchRadiusJob : IJobParallelForBatch
@@ -30,6 +43,7 @@ namespace KNN.Jobs
         [ReadOnly] public KnnContainer Container;
         [ReadOnly] public NativeArray<RadiusData> Input;
         public NativeStream.Writer Output;
+        public bool Sorted;
 
         public void Execute(int startIndex, int count)
         {
@@ -40,6 +54,11 @@ namespace KNN.Jobs
                 var request = Input[index];
                 hits.Clear();
                 Container.QueryRange(request.Position, request.Radius, hits);
+
+                if (Sorted)
+                {
+                    hits.Sort(new ByDistance { Points = Container.Points, Origin = request.Position });
+                }
 
                 Output.BeginForEachIndex(index);
                 for (var i = 0; i < hits.Length; i++)
@@ -60,6 +79,7 @@ namespace KNN.Jobs
         [ReadOnly] public KnnContainer Container;
         [ReadOnly] public NativeArray<IntervalData> Input;
         public NativeStream.Writer Output;
+        public bool Sorted;
 
         public void Execute(int startIndex, int count)
         {
@@ -70,6 +90,12 @@ namespace KNN.Jobs
                 var request = Input[index];
                 hits.Clear();
                 Container.QueryInterval(request.Min, request.Max, hits);
+
+                if (Sorted)
+                {
+                    // A box has no query point: sort from its center
+                    hits.Sort(new ByDistance { Points = Container.Points, Origin = (request.Min + request.Max) * 0.5f });
+                }
 
                 Output.BeginForEachIndex(index);
                 for (var i = 0; i < hits.Length; i++)
